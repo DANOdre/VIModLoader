@@ -45,7 +45,7 @@ struct Pack {
 Pack g_pack;
 const uint64_t* g_methods;
 void (*g_log)(const char*);
-bool g_on;
+bool g_on, g_gave_up;
 Slot* g_slots;
 uint32_t g_slot_count, g_used;
 int g_lock;
@@ -127,7 +127,7 @@ Item* make(uint32_t index) {
 }
 
 bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
-    if (g_on) return true;
+    if (g_on || g_gave_up) return g_on;
     g_methods = methods, g_log = log;
     uint64_t size = 0;
     if (!find_file(&size)) return false;
@@ -135,7 +135,7 @@ bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
     char line[160];
     if (size < sizeof h || !read(0, &h, sizeof h) || !langpack_head_good(h, size)) {
         say("language pack: the .vilang file is not a pack of this version, the game keeps its own texts");
-        return false;
+        return g_gave_up = true, false;
     }
     g_pack.count = h.count, g_pack.text_size = h.text_size, g_pack.texts_at = sizeof h + uint64_t{h.count} * 8;
     g_pack.hashes = static_cast<uint32_t*>(malloc(size_t{h.count} * 4));
@@ -145,7 +145,7 @@ bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
     if (!good) {
         free(g_pack.hashes), free(g_pack.offsets), g_pack = Pack{};
         say("language pack: could not read it whole, or its labels are not in order; the game keeps its own texts");
-        return false;
+        return g_gave_up = true, false;
     }
     snprintf(line, sizeof line, "language pack: %u texts (%u KB)", h.count, h.text_size >> 10);
     say(line);
