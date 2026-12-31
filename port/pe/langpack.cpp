@@ -59,7 +59,10 @@ struct Hold {
     ~Hold() { __atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE); }
 };
 
+char g_status[160];
+
 void say(const char* line) {
+    snprintf(g_status, sizeof g_status, "%s", line);
     if (g_log) g_log(line);
 }
 
@@ -155,6 +158,21 @@ bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
 #ifdef VP_LANGPACK_TEST
 void langpack_test_memory(const char* data, uint64_t size) { g_test_memory = data, g_test_size = size; }
 #endif
+
+const char* langpack_status() { return g_status; }
+
+void langpack_not_found() {
+    if (g_on || g_gave_up) return;
+    int files = 0;
+#ifndef VP_LANGPACK_TEST
+    files = disk_count();
+    for (int i = 0; i < kVfsFiles; i++) files += vfs_table()[i].data && !vfs_table()[i].removed;
+#endif
+    char line[160];
+    snprintf(line, sizeof line, "language pack: no .vilang file reached the game (%d mod files did)", files);
+    say(line);
+    g_gave_up = true;
+}
 
 bool langpack_on() { return __atomic_load_n(&g_on, __ATOMIC_ACQUIRE); }
 

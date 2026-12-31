@@ -111,6 +111,7 @@ void labels_frame() {
     static uint32_t tries;
     // The mods' files may not be readable yet at install time: look for the pack again now and then.
     if (!langpack_on() && g_lookup && tries < 64 && ++tries % 8 == 0) langpack_install(g_methods, g_log);
+    if (tries == 64 && !langpack_on()) langpack_not_found(), tries++;
     if (!hooked && g_lookup && langpack_on()) {
         const WatchState now = watch_function(g_lookup, reinterpret_cast<uint64_t>(&on_lookup));
         hooked = now == kWatchOn;

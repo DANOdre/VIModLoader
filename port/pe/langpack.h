@@ -12,6 +12,10 @@ constexpr uint32_t kPackMagic = 0x504C4956u, kPackVersion = 1, kPackMost = 4u <<
 // methods: the text entry vtable the game calls (slot 2 gives the text). Returns false when there is no pack.
 bool langpack_install(const uint64_t* methods, void (*log)(const char*));
 bool langpack_on();
+// The last thing the pack said ("" before it looked), for showing on screen when there is no log.
+const char* langpack_status();
+// Called once the loader stops looking: notes that no pack was found and how many mod files the game layer saw.
+void langpack_not_found();
 // An entry for this label, made the first time it is asked for and kept; nullptr when the pack does not have it.
 const void* langpack_entry(uint32_t hash);
 

@@ -29,6 +29,9 @@ int main(int argc, char** argv) {
     assert(!langpack_on() && !langpack_entry(0x1F786862));
     langpack_test_memory(data.data(), data.size());
     assert(langpack_install(methods, [](const char* line) { printf("log: %s\n", line); }));
+    assert(strstr(langpack_status(), "579458 texts"));
+    langpack_not_found();  // must not override a pack that loaded
+    assert(langpack_on() && strstr(langpack_status(), "texts"));
     const Item* a = static_cast<const Item*>(langpack_entry(0x1F786862));
     assert(a && a->methods == methods && !strcmp(a->text, "Navštiv nový dům Andy"));
     assert(langpack_entry(0x1F786862) == a);
