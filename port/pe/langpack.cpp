@@ -7,6 +7,7 @@
 
 #include "label_tables.h"
 #include "labels.h"
+#include "thread.h"
 
 namespace vp {
 namespace pe {
@@ -173,8 +174,23 @@ void wait_for_game() {
     give_up("the game's texts are not where VIModLoader expects them", "idioma: los textos del juego no son como se espera y no se puede enganchar, se quedan los suyos");
 }
 
+void keep_on_work();
+// How long the pack takes each frame, said every 900 frames: proof for testers' logs when the game runs slow.
 void keep_on() {
     if (g_by_hook) return;
+    static uint64_t sum, most;
+    static uint32_t frames;
+    const uint64_t from = real_us();
+    keep_on_work();
+    const uint64_t took = real_us() - from;
+    sum += took, most = took > most ? took : most;
+    if (++frames < 900) return;
+    char line[128];
+    snprintf(line, sizeof line, "idioma: %llu us por fotograma de media, %llu como mucho", static_cast<unsigned long long>(sum / frames), static_cast<unsigned long long>(most));
+    say(line);
+    sum = most = 0, frames = 0;
+}
+void keep_on_work() {
     // Dialogue tables stream in all the time: translate each new one whole first, then keep a slow pass over all.
     if (!texts_sweep_new(kNewGroups, &pick)) return;
     if (!g_whole) {

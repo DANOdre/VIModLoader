@@ -39,7 +39,7 @@ Map g_before[kMaps];
 
 // host_readable asks the kernel on almost every call (its cache lasts 1 ms); the game's heaps stay mapped, so remember them.
 struct Known { uint64_t begin, end; bool read, write; };
-constexpr int kKnown = 32;
+constexpr int kKnown = 256;  // rows and tables sit in many heap regions; a small cache thrashes and asks the kernel each frame
 Known g_known[kKnown];
 int g_known_count, g_known_next;
 bool fast(uint64_t p, uint64_t n, bool write) {
@@ -108,14 +108,15 @@ template <class Each> Seen walk(Each each) {
     }
     // Dialogue tables are streamed into this module's slots without a listed block, so also visit every present slot.
     const uint32_t bytes = (count + 7) / 8;
-    if (count > kMostSlots || !fast(there, bytes, false) || !fast(slots, uint64_t{count} * step, false)) return seen;
+    if (count > kMostSlots || !fast(there, bytes, false)) return seen;
     for (uint32_t b = 0; b < bytes; b++) {
         const uint8_t bits = at<uint8_t>(there + b);
         for (uint32_t k = 0; bits && k < 8; k++) {
             const uint32_t n = b * 8 + k;
             if (!(bits >> k & 1) || n >= count) continue;
             // A slot can be half streamed in: check every hop before reading it.
-            const uint64_t row = at<uint64_t>(slots + uint64_t{n} * step), map = pointer(row) && fast(row, 8, false) ? at<uint64_t>(row) : 0;
+            const uint64_t place = slots + uint64_t{n} * step;
+            const uint64_t row = fast(place, 8, false) ? at<uint64_t>(place) : 0, map = pointer(row) && fast(row, 8, false) ? at<uint64_t>(row) : 0;
             if (!pointer(map) || !fast(map, 16, false)) continue;
             const uint32_t groups = at<uint32_t>(map);
             const uint64_t first = at<uint64_t>(map + 8);
@@ -335,8 +336,7 @@ bool texts_changed() {
 
 bool texts_sweep(uint32_t* cursor, uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t now)) {
     if (texts_state() != Texts::There) return false;
-    const Hold hold;
-    look();
+    const Hold hold;  // the tables were looked at by texts_sweep_new this frame
     uint64_t total = 0;
     for (uint32_t i = 0; i < g_map_count; i++) total += g_maps[i].good ? g_maps[i].count : 0;
     if (!total) return false;
