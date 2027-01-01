@@ -257,24 +257,31 @@ uint32_t text_real(uint32_t hash) {
     return g_refused || !g_store.at ? hash : real_hash(hash);
 }
 
+TranslateSeen g_seen;
+
 int64_t texts_translate(const void* (*entry_for)(uint32_t hash)) {
     if (texts_state() != Texts::There) return -1;
     const Hold hold;
-    int64_t changed = 0;
-    bool any = false;
+    TranslateSeen seen = {g_map_count, 0, 0, 0, 0, 0};
     for (uint32_t i = 0; i < g_map_count; i++) {
         const Map& m = g_maps[i];
-        if (!m.good || !host_writable(reinterpret_cast<uint64_t>(m.groups), uint64_t{m.count} * sizeof(Group))) continue;
-        any = true;
+        if (!m.good) continue;
+        seen.good++;
+        if (!host_writable(reinterpret_cast<uint64_t>(m.groups), uint64_t{m.count} * sizeof(Group))) continue;
+        seen.writable++;
         for (uint32_t g = 0; g < m.count; g++)
             for (uint32_t s = 0; s < kSeats; s++) {
                 if (m.groups[g].mark[s] >= kFree) continue;
+                seen.seats++;
                 const uint64_t ours = reinterpret_cast<uint64_t>(entry_for(m.groups[g].seat[s].hash));
-                if (ours && m.groups[g].seat[s].entry != ours) __atomic_store_n(&m.groups[g].seat[s].entry, ours, __ATOMIC_RELEASE), changed++;
+                if (ours) seen.known++;
+                if (ours && m.groups[g].seat[s].entry != ours) __atomic_store_n(&m.groups[g].seat[s].entry, ours, __ATOMIC_RELEASE), seen.changed++;
             }
     }
-    return any ? changed : -1;
+    g_seen = seen;
+    return seen.writable ? static_cast<int64_t>(seen.changed) : -1;
 }
+TranslateSeen texts_translate_seen() { return g_seen; }
 
 bool texts_changed() {
     if (g_refused || !g_store.at) return false;

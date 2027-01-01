@@ -43,7 +43,7 @@ struct Pack {
 Pack g_pack;
 void (*g_log)(const char*);
 bool g_on, g_gave_up;
-char g_status[160];
+char g_status[240];
 #ifdef VP_LANGPACK_TEST
 const char* g_test_memory;
 uint64_t g_test_size;

@@ -131,9 +131,12 @@ void labels_frame() {
     if (by_data && texts_state() == Texts::There) {
         const int64_t changed = texts_translate(&langpack_entry);
         if (changed >= 0) {
-            char line[128];
-            snprintf(line, sizeof line, "language pack: on (%lld texts in the game's tables)", static_cast<long long>(changed));
-            if (!translated || changed) langpack_say(line);
+            const TranslateSeen s = texts_translate_seen();
+            char line[200];
+            snprintf(line, sizeof line, "language pack: on (%lld texts in the game's tables; tables %u, known %u, writable %u; texts %llu, in the pack %llu)",
+                     static_cast<long long>(changed), s.maps, s.good, s.writable, static_cast<unsigned long long>(s.seats), static_cast<unsigned long long>(s.known));
+            // Every time the game's tables change: which tables come and go is what tells where the subtitles live.
+            langpack_say(line);
             translated = true;
         } else if (!translated) langpack_say("language pack: the game's text tables can't be written, the game keeps its own texts"), translated = true;
     }
