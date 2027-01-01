@@ -244,6 +244,11 @@ static void mods_choose(struct ModSet* s) {
         else if (f->view.front || f->made || f->loose || is_picture(f->name) || f->size > VP_KEEP_FILE || !line) f->where = MOD_DISK;
         else line[n++] = f;
         if (is_mod_file(f->name) && f->where == MOD_KEEP) bytes += f->size, kept++;
+        // A language pack is a mod of its own: without this, a folder with only a pack counts as "no mods".
+        if (name_ends(f->name, ".vilang")) {
+            const size_t used = strlen(s->names);
+            s->mods++, snprintf(s->names + used, sizeof s->names - used, "%s%s", used ? ", " : "", strrchr(f->name, '/') ? strrchr(f->name, '/') + 1 : f->name);
+        }
     }
     if (n) qsort(line, (size_t)n, sizeof *line, by_size);
     for (int i = 0; i < n; i++) {

@@ -29,9 +29,7 @@ int64_t langpack_index(const uint32_t* hashes, uint32_t count, uint32_t hash) {
 
 namespace {
 
-// Same layout as the entries in labels.cpp: the game calls methods[2] to get the text.
-struct Item { const uint64_t* methods; const char* text; };
-struct Slot { uint32_t hash; Item* item; };
+constexpr int kMethods = 16, kGet = 2;
 
 struct Pack {
     int disk = -1;               // file in the disk index, or -1 when it is in memory
@@ -43,23 +41,20 @@ struct Pack {
 };
 
 Pack g_pack;
-const uint64_t* g_methods;
 void (*g_log)(const char*);
 bool g_on, g_gave_up;
-Slot* g_slots;
-uint32_t g_slot_count, g_used;
-int g_lock;
+char g_status[160];
 #ifdef VP_LANGPACK_TEST
 const char* g_test_memory;
 uint64_t g_test_size;
 #endif
 
-struct Hold {
-    Hold() { while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) {} }
-    ~Hold() { __atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE); }
-};
-
-char g_status[160];
+// Every text of the pack has an entry: one word, the methods the game calls. Which text it is comes from where the
+// word is, so 580k entries cost 8 bytes each and no text is read before the game asks for it.
+uint64_t g_methods[kMethods];
+uint64_t* g_entries;
+const char* g_blob;   // all texts, when there was memory for them
+const char** g_read;  // else each text the first time it is asked for
 
 void say(const char* line) {
     snprintf(g_status, sizeof g_status, "%s", line);
@@ -100,38 +95,34 @@ bool find_file(uint64_t* size) {
     return false;
 }
 
-bool grow() {
-    const uint32_t count = g_slot_count ? g_slot_count * 2 : 4096;
-    Slot* const slots = static_cast<Slot*>(calloc(count, sizeof(Slot)));
-    if (!slots) return false;
-    for (uint32_t i = 0; i < g_slot_count; i++) {
-        if (!g_slots[i].item) continue;
-        uint32_t k = g_slots[i].hash & (count - 1);
-        while (slots[k].item) k = (k + 1) & (count - 1);
-        slots[k] = g_slots[i];
-    }
-    // The old table stays: another thread may be reading an item it found there, and items are never freed.
-    g_slots = slots, g_slot_count = count;
+const char* text_of(uint32_t index) {
+    const uint32_t from = g_pack.offsets[index];
+    if (g_blob) return g_blob + from;
+    if (const char* done = __atomic_load_n(&g_read[index], __ATOMIC_ACQUIRE)) return done;
+    const uint32_t to = index + 1 < g_pack.count ? g_pack.offsets[index + 1] : g_pack.text_size;
+    if (from >= to || to > g_pack.text_size) return nullptr;
+    char* const text = static_cast<char*>(malloc(to - from + 1));
+    if (!text || !read(g_pack.texts_at + from, text, to - from)) return free(text), nullptr;
+    text[to - from] = 0;
+    const char* none = nullptr;
+    // Two threads may read the same text: the first one kept wins, the other copy goes.
+    if (!__atomic_compare_exchange_n(&g_read[index], &none, text, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return free(text), none;
+    return text;
+}
+
+bool no_text(const void*, int, void*) { return false; }
+bool get_text(const uint64_t* self, int, uint8_t* record) {
+    const char* const text = text_of(static_cast<uint32_t>(self - g_entries));
+    if (!text) return false;
+    memcpy(record + 0x18, &text, sizeof text);
     return true;
 }
 
-Item* make(uint32_t index) {
-    const uint32_t from = g_pack.offsets[index], to = index + 1 < g_pack.count ? g_pack.offsets[index + 1] : g_pack.text_size;
-    if (from >= to || to > g_pack.text_size) return nullptr;
-    const uint32_t n = to - from;
-    char* const text = static_cast<char*>(malloc(n + 1));
-    Item* const item = static_cast<Item*>(malloc(sizeof(Item)));
-    if (!text || !item || !read(g_pack.texts_at + from, text, n)) return free(text), free(item), nullptr;
-    text[n] = 0;
-    item->methods = g_methods, item->text = text;
-    return item;
 }
 
-}
-
-bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
+bool langpack_install(void (*log)(const char*)) {
     if (g_on || g_gave_up) return g_on;
-    g_methods = methods, g_log = log;
+    g_log = log;
     uint64_t size = 0;
     if (!find_file(&size)) return false;
     PackHead h{};
@@ -143,23 +134,41 @@ bool langpack_install(const uint64_t* methods, void (*log)(const char*)) {
     g_pack.count = h.count, g_pack.text_size = h.text_size, g_pack.texts_at = sizeof h + uint64_t{h.count} * 8;
     g_pack.hashes = static_cast<uint32_t*>(malloc(size_t{h.count} * 4));
     g_pack.offsets = static_cast<uint32_t*>(malloc(size_t{h.count} * 4));
-    bool good = g_pack.hashes && g_pack.offsets && read(sizeof h, g_pack.hashes, size_t{h.count} * 4) && read(sizeof h + uint64_t{h.count} * 4, g_pack.offsets, size_t{h.count} * 4);
+    g_entries = static_cast<uint64_t*>(malloc(size_t{h.count} * 8));
+    bool good = g_pack.hashes && g_pack.offsets && g_entries && read(sizeof h, g_pack.hashes, size_t{h.count} * 4) &&
+                read(sizeof h + uint64_t{h.count} * 4, g_pack.offsets, size_t{h.count} * 4);
     for (uint32_t i = 1; good && i < h.count; i++) good = g_pack.hashes[i - 1] < g_pack.hashes[i] && g_pack.offsets[i - 1] <= g_pack.offsets[i];
+    good = good && g_pack.offsets[h.count - 1] < h.text_size;
+    if (good) {
+        // All texts at once when there is room: nothing is read from disk while the game draws.
+#ifdef VP_LANGPACK_TEST_LAZY
+        char* const blob = nullptr;  // the test of reading each text when asked
+        if (false) {}
+#else
+        char* const blob = g_pack.memory ? nullptr : static_cast<char*>(malloc(h.text_size + 1));
+        if (g_pack.memory) g_blob = g_pack.memory + g_pack.texts_at;
+#endif
+        else if (blob && read(g_pack.texts_at, blob, h.text_size)) blob[h.text_size] = 0, g_blob = blob;
+        else free(blob), g_read = static_cast<const char**>(calloc(h.count, sizeof *g_read)), good = g_read;
+    }
     if (!good) {
-        free(g_pack.hashes), free(g_pack.offsets), g_pack = Pack{};
+        free(g_pack.hashes), free(g_pack.offsets), free(g_entries), g_pack = Pack{}, g_entries = nullptr;
         say("language pack: could not read it whole, or its labels are not in order; the game keeps its own texts");
         return g_gave_up = true, false;
     }
-    snprintf(line, sizeof line, "language pack: %u texts (%u KB)", h.count, h.text_size >> 10);
+    for (uint64_t& m : g_methods) m = reinterpret_cast<uint64_t>(&no_text);
+    g_methods[kGet] = reinterpret_cast<uint64_t>(&get_text);
+    for (uint32_t i = 0; i < h.count; i++) g_entries[i] = reinterpret_cast<uint64_t>(g_methods);
+    snprintf(line, sizeof line, "language pack: %u texts (%u KB%s)", h.count, h.text_size >> 10, g_blob ? " in memory" : ", read when asked");
     say(line);
-    return g_on = true;
+    __atomic_store_n(&g_on, true, __ATOMIC_RELEASE);
+    return true;
 }
 
-#ifdef VP_LANGPACK_TEST
-void langpack_test_memory(const char* data, uint64_t size) { g_test_memory = data, g_test_size = size; }
-#endif
+bool langpack_on() { return __atomic_load_n(&g_on, __ATOMIC_ACQUIRE); }
 
 const char* langpack_status() { return g_status; }
+void langpack_say(const char* line) { say(line); }
 
 void langpack_not_found() {
     if (g_on || g_gave_up) return;
@@ -174,37 +183,15 @@ void langpack_not_found() {
     g_gave_up = true;
 }
 
-bool langpack_on() { return __atomic_load_n(&g_on, __ATOMIC_ACQUIRE); }
-
 const void* langpack_entry(uint32_t hash) {
     if (!hash || !langpack_on()) return nullptr;
     const int64_t index = langpack_index(g_pack.hashes, g_pack.count, hash);
-    if (index < 0) return nullptr;
-    const auto look = [hash]() -> Slot* {
-        if ((g_used + 1) * 2 > g_slot_count && !grow()) return nullptr;
-        uint32_t k = hash & (g_slot_count - 1);
-        while (g_slots[k].item && g_slots[k].hash != hash) k = (k + 1) & (g_slot_count - 1);
-        return &g_slots[k];
-    };
-    {
-        const Hold hold;
-        const Slot* const s = look();
-        if (!s) return nullptr;
-        if (s->item) return s->item;
-    }
-    // The text is read without the lock: reading the disk can hand the thread over to the loader for a moment.
-    Item* const item = make(static_cast<uint32_t>(index));
-    if (!item) return nullptr;
-    const Hold hold;
-    Slot* const s = look();
-    if (!s) return nullptr;
-    if (s->item) {  // another thread was quicker: nobody has seen ours yet
-        free(const_cast<char*>(item->text)), free(item);
-        return s->item;
-    }
-    *s = {hash, item}, g_used++;
-    return item;
+    return index < 0 ? nullptr : &g_entries[index];
 }
+
+#ifdef VP_LANGPACK_TEST
+void langpack_test_memory(const char* data, uint64_t size) { g_test_memory = data, g_test_size = size; }
+#endif
 
 }
 }

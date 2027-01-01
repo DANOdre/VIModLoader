@@ -9,14 +9,16 @@ namespace pe {
 // N offsets into the texts, then the texts (UTF-8, each ending in 0).
 constexpr uint32_t kPackMagic = 0x504C4956u, kPackVersion = 1, kPackMost = 4u << 20;
 
-// methods: the text entry vtable the game calls (slot 2 gives the text). Returns false when there is no pack.
-bool langpack_install(const uint64_t* methods, void (*log)(const char*));
+// Returns false when there is no pack (yet). Entries it hands out are what the game's text maps hold: slot 2 of
+// their methods gives the text, like the entries in labels.cpp.
+bool langpack_install(void (*log)(const char*));
 bool langpack_on();
 // The last thing the pack said ("" before it looked), for showing on screen when there is no log.
 const char* langpack_status();
 // Called once the loader stops looking: notes that no pack was found and how many mod files the game layer saw.
 void langpack_not_found();
-// An entry for this label, made the first time it is asked for and kept; nullptr when the pack does not have it.
+void langpack_say(const char* line);
+// The entry for this label; nullptr when the pack does not have it.
 const void* langpack_entry(uint32_t hash);
 
 // For tests: the parts that do not touch the console.

@@ -14,6 +14,9 @@ bool text_drop(uint32_t hash);
 bool texts_changed();
 // The hash the game keeps a text under when it asks for a variant of it; the same hash when there is none.
 uint32_t text_real(uint32_t hash);
+// For every text the game has loaded, puts entry_for(hash) in its place when that is not null. Nothing to undo:
+// this is for translations, which stay. Returns how many texts were changed, or -1 when the tables can't be written.
+int64_t texts_translate(const void* (*entry_for)(uint32_t hash));
 
 }
 }

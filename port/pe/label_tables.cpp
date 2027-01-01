@@ -257,6 +257,25 @@ uint32_t text_real(uint32_t hash) {
     return g_refused || !g_store.at ? hash : real_hash(hash);
 }
 
+int64_t texts_translate(const void* (*entry_for)(uint32_t hash)) {
+    if (texts_state() != Texts::There) return -1;
+    const Hold hold;
+    int64_t changed = 0;
+    bool any = false;
+    for (uint32_t i = 0; i < g_map_count; i++) {
+        const Map& m = g_maps[i];
+        if (!m.good || !host_writable(reinterpret_cast<uint64_t>(m.groups), uint64_t{m.count} * sizeof(Group))) continue;
+        any = true;
+        for (uint32_t g = 0; g < m.count; g++)
+            for (uint32_t s = 0; s < kSeats; s++) {
+                if (m.groups[g].mark[s] >= kFree) continue;
+                const uint64_t ours = reinterpret_cast<uint64_t>(entry_for(m.groups[g].seat[s].hash));
+                if (ours && m.groups[g].seat[s].entry != ours) __atomic_store_n(&m.groups[g].seat[s].entry, ours, __ATOMIC_RELEASE), changed++;
+            }
+    }
+    return any ? changed : -1;
+}
+
 bool texts_changed() {
     if (g_refused || !g_store.at) return false;
     const Hold hold;

@@ -1,5 +1,6 @@
 #include "labels.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -74,7 +75,7 @@ void labels_install(uint64_t lookup, uint64_t store, uint64_t take, uint64_t lea
     g_methods[kGet] = reinterpret_cast<uint64_t>(&get_text);
     g_lookup = lookup, g_log = log;
     texts_install({store, take, leave}, log);
-    langpack_install(g_methods, log);
+    langpack_install(log);
 }
 Labels labels_ready() {
     const Texts texts = texts_state();
@@ -110,21 +111,36 @@ void labels_frame() {
     static bool hooked;
     static uint32_t tries;
     // The mods' files may not be readable yet at install time: look for the pack again now and then.
-    if (!langpack_on() && g_lookup && tries < 64 && ++tries % 8 == 0) langpack_install(g_methods, g_log);
+    static bool by_data, translated;
+    if (!langpack_on() && g_lookup && tries < 64 && ++tries % 8 == 0) langpack_install(g_log);
     if (tries == 64 && !langpack_on()) langpack_not_found(), tries++;
-    if (!hooked && g_lookup && langpack_on()) {
+    if (!hooked && !by_data && g_lookup && langpack_on()) {
         const WatchState now = watch_function(g_lookup, reinterpret_cast<uint64_t>(&on_lookup));
         hooked = now == kWatchOn;
-        if ((hooked || now == kWatchFailed) && g_log) g_log(hooked ? "language pack: on" : "language pack: the game's text lookup could not be hooked");
-        if (now == kWatchFailed) hooked = true;
+        // When the game's code can't be changed (entering by data only), the pack goes into the game's own text tables.
+        by_data = now == kWatchFailed;
+        if (hooked) langpack_say("language pack: on");
     }
     if (texts_state() != Texts::Empty) g_empty = 0;
     else if (g_empty < kPatience) {
         if (++g_empty == kPatience && g_log) g_log(g_lookup ? "textos del juego: no aparecen, se engancha la funcion que los busca" : "textos del juego: no aparecen, las apps de los mods salen sin nombre");
     }
-    if (!g_any || !texts_changed()) return;
-    for (const Label& l : g_labels)
-        if (l.on) text_put(l.hash, &l.entry);
+    // Only when something of ours is in the tables: otherwise nobody pays for looking at them every frame.
+    const bool again = (g_any || by_data) && (texts_changed() || (by_data && !translated));
+    if (!again) return;
+    if (by_data && texts_state() == Texts::There) {
+        const int64_t changed = texts_translate(&langpack_entry);
+        if (changed >= 0) {
+            char line[128];
+            snprintf(line, sizeof line, "language pack: on (%lld texts in the game's tables)", static_cast<long long>(changed));
+            if (!translated || changed) langpack_say(line);
+            translated = true;
+        } else if (!translated) langpack_say("language pack: the game's text tables can't be written, the game keeps its own texts"), translated = true;
+    }
+    // The mods' own labels go in after the pack, so they win.
+    if (g_any)
+        for (const Label& l : g_labels)
+            if (l.on) text_put(l.hash, &l.entry);
 }
 uint32_t label_key(const char* text) {
     for (Label& l : g_labels)
