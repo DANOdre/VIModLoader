@@ -175,24 +175,30 @@ void wait_for_game() {
 }
 
 void keep_on_work();
+uint64_t g_sum, g_most, g_most_new, g_most_slow;  // microseconds in the current 900 frames
 // How long the pack takes each frame, said every 900 frames: proof for testers' logs when the game runs slow.
 void keep_on() {
     if (g_by_hook) return;
-    static uint64_t sum, most;
     static uint32_t frames;
     const uint64_t from = real_us();
     keep_on_work();
     const uint64_t took = real_us() - from;
-    sum += took, most = took > most ? took : most;
+    g_sum += took, g_most = took > g_most ? took : g_most;
     if (++frames < 900) return;
-    char line[128];
-    snprintf(line, sizeof line, "idioma: %llu us por fotograma de media, %llu como mucho", static_cast<unsigned long long>(sum / frames), static_cast<unsigned long long>(most));
+    char line[160];
+    snprintf(line, sizeof line, "idioma: %llu us por fotograma de media, %llu como mucho (tablas nuevas %llu, pasada lenta %llu)",
+             static_cast<unsigned long long>(g_sum / frames), static_cast<unsigned long long>(g_most), static_cast<unsigned long long>(g_most_new),
+             static_cast<unsigned long long>(g_most_slow));
     say(line);
-    sum = most = 0, frames = 0;
+    g_sum = g_most = g_most_new = g_most_slow = 0, frames = 0;
 }
 void keep_on_work() {
     // Dialogue tables stream in all the time: translate each new one whole first, then keep a slow pass over all.
-    if (!texts_sweep_new(kNewGroups, &pick)) return;
+    const uint64_t from = real_us();
+    const bool all_new = texts_sweep_new(kNewGroups, &pick);
+    const uint64_t mid = real_us();
+    g_most_new = mid - from > g_most_new ? mid - from : g_most_new;
+    if (!all_new) return;
     if (!g_whole) {
         g_whole = true;
         char line[96];
@@ -200,6 +206,8 @@ void keep_on_work() {
         say(line);
     }
     texts_sweep(&g_cursor, kSlowGroups, &pick);
+    const uint64_t slow = real_us() - mid;
+    g_most_slow = slow > g_most_slow ? slow : g_most_slow;
 }
 
 }

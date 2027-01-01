@@ -22,7 +22,7 @@ static_assert(sizeof(Group) == 0x110, "un grupo del juego");
 struct KindGroup { uint8_t mark[kSeats]; struct { uint32_t hash, unused; uint64_t options; uint16_t count, unused2[3]; } seat[kSeats]; };
 static_assert(sizeof(KindGroup) == 0x190, "un grupo del juego");
 
-struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; uint32_t swept; bool done; uint32_t texts, changed; };
+struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; uint32_t swept; bool done; uint32_t texts, changed; bool open; };
 struct Change { uint32_t hash; uint8_t was; uint8_t* mark; uint64_t* place; uint64_t theirs, ours, map; };
 
 TextStore g_store;
@@ -103,7 +103,7 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true, 0, false, 0, 0});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true, 0, false, 0, 0, false});
         }
     }
     // Dialogue tables are streamed into this module's slots without a listed block, so also visit every present slot.
@@ -122,7 +122,7 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false, 0, false, 0, 0});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false, 0, false, 0, 0, false});
         }
     }
     return seen;
@@ -203,10 +203,12 @@ bool look() {
         // A table already translated keeps its progress; only new ones are swept again.
         for (uint32_t i = 0; i < before; i++)
             if (g_before[i].at == m.at && g_before[i].groups == m.groups && g_before[i].count == m.count) {
-                m.good = g_before[i].good, m.swept = g_before[i].swept, m.done = g_before[i].done;
+                m.good = g_before[i].good, m.swept = g_before[i].swept, m.done = g_before[i].done, m.open = g_before[i].open;
                 return void(g_maps[g_map_count++] = m);
             }
-        m.good = good(m), g_maps[g_map_count++] = m;
+        // Asking the kernel costs about a millisecond on the console: only new tables are asked, once.
+        m.good = good(m), m.open = m.good && host_writable(reinterpret_cast<uint64_t>(m.groups), sizeof(Group));
+        g_maps[g_map_count++] = m;
     });
     uint32_t left = 0;
     for (uint32_t i = 0; i < g_change_count; i++)
@@ -218,7 +220,7 @@ bool look() {
     g_print = now.print, g_mask = mask;
     uint32_t usable = 0, open = 0;
     for (uint32_t i = 0; i < g_map_count; i++)
-        if (g_maps[i].good) usable++, open += host_writable(reinterpret_cast<uint64_t>(g_maps[i].groups), sizeof(Group));
+        if (g_maps[i].good) usable++, open += g_maps[i].open;
     if (now.count && !usable) refuse("textos del juego: sus indices no son como se espera, se quedan los suyos");
     if (usable && !open) refuse("textos del juego: no se dejan escribir");
     if (open && !g_told && g_log) {

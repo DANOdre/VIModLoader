@@ -10,7 +10,8 @@
 
 namespace vp {
 bool host_readable(uint64_t, uint64_t) { return true; }
-bool host_writable(uint64_t, uint64_t) { return true; }
+int g_writable_asks;  // each ask is a kernel call (about 1 ms) on the console
+bool host_writable(uint64_t, uint64_t) { return ++g_writable_asks, true; }
 HostRegion host_region_now(uint64_t at) { return {at & ~0xFFFull, (at & ~0xFFFull) + (1ull << 40), true, true, true}; }
 }
 static void lock(uint64_t) {}
@@ -83,8 +84,9 @@ int main() {
     there[2] &= ~(1 << 4);
     MapHead* m_talk2 = make_map({0xABCDEF1}, 32);
     rows[21] = reinterpret_cast<uint64_t>(m_talk2), there[2] |= 1 << 5;
-    g_picks = 0;
+    g_picks = 0, vp::g_writable_asks = 0;
     assert(vp::pe::texts_sweep_new(1024, &pick) && g_picks == 1 && entry_of(m_talk2, 0xABCDEF1) == 0x9000 + 0xABCDEF1);
+    assert(vp::g_writable_asks == 1);  // only the new table is asked whether it can be written, not the UI one again
     // a slot whose row points at nothing is skipped
     there[3] |= 1;
     assert(vp::pe::texts_sweep_new(1024, &pick));
