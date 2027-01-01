@@ -156,18 +156,21 @@ void check() {
 }
 
 void wait_for_game() {
+    // The lookup hook reaches every text, subtitles too; the tables only when the game's code can't be changed.
+    const Labels hook = labels_hook();
+    if (hook == Labels::Ready) {
+        labels_also(&by_hook);
+        g_by_hook = true, g_why[0] = "", g_state = Pack::On;
+        return say("idioma: puesto con el enganche de la busqueda");
+    }
+    if (hook == Labels::Wait && ++g_waited < kPatience) return;
     const Texts texts = texts_state();
     if (texts == Texts::There) {
         g_why[0] = "", g_state = Pack::On, g_generation = texts_generation();
-        return;
+        return say("idioma: sin enganche, puesto en las tablas de textos");
     }
-    if (texts == Texts::Empty && ++g_waited < kPatience) return;
-    const Labels hook = labels_hook();
-    if (hook == Labels::Wait) return;
-    if (hook == Labels::Never) return give_up("the game's texts are not where VIModLoader expects them", "idioma: los textos del juego no son como se espera y no se puede enganchar, se quedan los suyos");
-    labels_also(&by_hook);
-    g_by_hook = true, g_why[0] = "", g_state = Pack::On;
-    say("idioma: puesto con el enganche de la busqueda");
+    if (texts == Texts::Empty && ++g_waited < 2 * kPatience) return;
+    give_up("the game's texts are not where VIModLoader expects them", "idioma: los textos del juego no son como se espera y no se puede enganchar, se quedan los suyos");
 }
 
 void keep_on() {

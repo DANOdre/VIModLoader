@@ -12,7 +12,7 @@ namespace {
 constexpr uint64_t kBase = 0x08, kSlots = 0x38, kStep = 0x40, kCount = 0x44, kThere = 0x58, kTables = 0xF8, kLoaded = 0x114, kList = 0x118, kLock = 0x130,
                    kKinds = 0x160, kKindRows = 0x168, kKindMask = 0x170;
 constexpr uint32_t kIndex = 0x3FFFFF, kNoHandle = 0x0FFFFFFF;
-constexpr uint32_t kMaps = 1024, kChanges = 2048, kMostGroups = 1u << 16, kMostList = 4096, kMostStep = 4096;
+constexpr uint32_t kMaps = 1024, kChanges = 2048, kMostGroups = 1u << 16, kMostList = 4096, kMostStep = 4096, kMostSlots = 1u << 20, kSayMost = 400;
 constexpr uint8_t kFree = 0x80;
 constexpr uint32_t kSeats = 16;
 constexpr int kLookedEachFrame = 4;
@@ -22,7 +22,7 @@ static_assert(sizeof(Group) == 0x110, "un grupo del juego");
 struct KindGroup { uint8_t mark[kSeats]; struct { uint32_t hash, unused; uint64_t options; uint16_t count, unused2[3]; } seat[kSeats]; };
 static_assert(sizeof(KindGroup) == 0x190, "un grupo del juego");
 
-struct Map { uint64_t at; Group* groups; uint32_t count; bool good; };
+struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; };
 struct Change { uint32_t hash; uint8_t was; uint8_t* mark; uint64_t* place; uint64_t theirs, ours, map; };
 
 TextStore g_store;
@@ -34,6 +34,7 @@ Change g_changes[kChanges];
 uint32_t g_change_count, g_next_look;
 bool g_refused, g_told, g_changed;
 uint32_t g_generation;
+uint32_t g_said;
 
 template <class T> T at(uint64_t p) { T v; memcpy(&v, reinterpret_cast<const void*>(p), sizeof v); return v; }
 bool pointer(uint64_t p) { return p >= 0x10000 && !(p >> 47); }
@@ -77,7 +78,26 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true});
+        }
+    }
+    // Dialogue tables are streamed into this module's slots without a listed block, so also visit every present slot.
+    const uint32_t bytes = (count + 7) / 8;
+    if (count > kMostSlots || !host_readable(there, bytes)) return seen;
+    for (uint32_t b = 0; b < bytes; b++) {
+        const uint8_t bits = at<uint8_t>(there + b);
+        for (uint32_t k = 0; bits && k < 8; k++) {
+            const uint32_t n = b * 8 + k;
+            if (!(bits >> k & 1) || n >= count) continue;
+            // A slot can be half streamed in: check every hop before reading it.
+            const uint64_t place = slots + uint64_t{n} * step;
+            const uint64_t row = host_readable(place, 8) ? at<uint64_t>(place) : 0, map = pointer(row) && host_readable(row, 8) ? at<uint64_t>(row) : 0;
+            if (!pointer(map) || !host_readable(map, 16)) continue;
+            const uint32_t groups = at<uint32_t>(map);
+            const uint64_t first = at<uint64_t>(map + 8);
+            if (!groups || !pointer(first)) continue;
+            seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false});
         }
     }
     return seen;
@@ -171,6 +191,15 @@ bool look() {
         snprintf(line, sizeof line, "textos del juego: %u ficheros cargados, %u con el indice conocido y %u que se dejan escribir", g_map_count, usable, open);
         g_log(line), g_told = true;
     }
+    if (g_log && g_said < kSayMost) {
+        uint32_t listed = 0, other = 0;
+        uint64_t texts = 0;
+        for (uint32_t i = 0; i < g_map_count; i++)
+            if (g_maps[i].good) (g_maps[i].listed ? listed : other)++, texts += g_maps[i].count;
+        char line[160];
+        snprintf(line, sizeof line, "textos del juego: %u en la lista, %u fuera de ella, %llu grupos", listed, other, static_cast<unsigned long long>(texts));
+        g_log(line), g_said++;
+    }
     return true;
 }
 
@@ -216,6 +245,7 @@ void texts_install(const TextStore& store, void (*log)(const char*)) {
     g_store = store, g_log = log;
     g_map_count = g_mask = g_change_count = g_next_look = 0, g_print = 0;
     g_refused = g_told = g_changed = false;
+    g_said = 0;
 }
 
 Texts texts_state() {
