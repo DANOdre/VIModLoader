@@ -386,9 +386,10 @@ bool texts_sweep_new(uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t n
         m.swept += n, groups -= n;
         if (m.swept < m.count) { left = true; continue; }
         m.done = true;
-        if (!m.listed && g_log && g_said < kSayMost) {
+        // Tables the game adds to its list later (menus, settings) are logged too, so a log shows where a text went.
+        if (g_log && g_said < kSayMost) {
             char line[128];
-            snprintf(line, sizeof line, "textos del juego: tabla fuera de la lista puesta, %u textos, %u en checo", m.texts, m.changed);
+            snprintf(line, sizeof line, "textos del juego: tabla %s puesta, %u textos, %u en checo", m.listed ? "de la lista" : "fuera de la lista", m.texts, m.changed);
             g_log(line), g_said++;
         }
     }
