@@ -22,7 +22,7 @@ static_assert(sizeof(Group) == 0x110, "un grupo del juego");
 struct KindGroup { uint8_t mark[kSeats]; struct { uint32_t hash, unused; uint64_t options; uint16_t count, unused2[3]; } seat[kSeats]; };
 static_assert(sizeof(KindGroup) == 0x190, "un grupo del juego");
 
-struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; uint32_t swept; bool done; };
+struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; uint32_t swept; bool done; uint32_t texts, changed; };
 struct Change { uint32_t hash; uint8_t was; uint8_t* mark; uint64_t* place; uint64_t theirs, ours, map; };
 
 TextStore g_store;
@@ -103,7 +103,7 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true, 0, false});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true, 0, false, 0, 0});
         }
     }
     // Dialogue tables are streamed into this module's slots without a listed block, so also visit every present slot.
@@ -121,7 +121,7 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false, 0, false});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false, 0, false, 0, 0});
         }
     }
     return seen;
@@ -378,11 +378,17 @@ bool texts_sweep_new(uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t n
                 if (m.groups[g].mark[s] >= kFree) continue;
                 uint64_t* const place = &m.groups[g].seat[s].entry;
                 const uint64_t now = __atomic_load_n(place, __ATOMIC_RELAXED), want = pick(m.groups[g].seat[s].hash, now);
-                if (want && want != now) __atomic_store_n(place, want, __ATOMIC_RELEASE);
+                m.texts++;
+                if (want && want != now) __atomic_store_n(place, want, __ATOMIC_RELEASE), m.changed++;
             }
         m.swept += n, groups -= n;
-        if (m.swept >= m.count) m.done = true;
-        else left = true;
+        if (m.swept < m.count) { left = true; continue; }
+        m.done = true;
+        if (!m.listed && g_log && g_said < kSayMost) {
+            char line[128];
+            snprintf(line, sizeof line, "textos del juego: tabla fuera de la lista puesta, %u textos, %u en checo", m.texts, m.changed);
+            g_log(line), g_said++;
+        }
     }
     return !left;
 }
