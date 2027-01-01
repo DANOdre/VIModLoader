@@ -22,7 +22,7 @@ static_assert(sizeof(Group) == 0x110, "un grupo del juego");
 struct KindGroup { uint8_t mark[kSeats]; struct { uint32_t hash, unused; uint64_t options; uint16_t count, unused2[3]; } seat[kSeats]; };
 static_assert(sizeof(KindGroup) == 0x190, "un grupo del juego");
 
-struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; };
+struct Map { uint64_t at; Group* groups; uint32_t count; bool good, listed; uint32_t swept; bool done; };
 struct Change { uint32_t hash; uint8_t was; uint8_t* mark; uint64_t* place; uint64_t theirs, ours, map; };
 
 TextStore g_store;
@@ -35,6 +35,31 @@ uint32_t g_change_count, g_next_look;
 bool g_refused, g_told, g_changed;
 uint32_t g_generation;
 uint32_t g_said;
+Map g_before[kMaps];
+
+// host_readable asks the kernel on almost every call (its cache lasts 1 ms); the game's heaps stay mapped, so remember them.
+struct Known { uint64_t begin, end; bool read, write; };
+constexpr int kKnown = 32;
+Known g_known[kKnown];
+int g_known_count, g_known_next;
+bool fast(uint64_t p, uint64_t n, bool write) {
+    if (!n || p + n < p) return false;
+    for (uint64_t at = p; at < p + n;) {
+        const Known* k = nullptr;
+        for (int i = 0; i < g_known_count && !k; i++)
+            if (at >= g_known[i].begin && at < g_known[i].end) k = &g_known[i];
+        if (!k) {
+            const HostRegion r = host_region_now(at);
+            if (!r.exists || at < r.begin || at >= r.end) return false;
+            g_known[g_known_next] = {r.begin, r.end, r.readable, r.writable};
+            k = &g_known[g_known_next];
+            g_known_next = (g_known_next + 1) % kKnown, g_known_count += g_known_count < kKnown;
+        }
+        if (!(write ? k->write : k->read)) return false;
+        at = k->end;
+    }
+    return true;
+}
 
 template <class T> T at(uint64_t p) { T v; memcpy(&v, reinterpret_cast<const void*>(p), sizeof v); return v; }
 bool pointer(uint64_t p) { return p >= 0x10000 && !(p >> 47); }
@@ -78,33 +103,32 @@ template <class Each> Seen walk(Each each) {
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, true, 0, false});
         }
     }
     // Dialogue tables are streamed into this module's slots without a listed block, so also visit every present slot.
     const uint32_t bytes = (count + 7) / 8;
-    if (count > kMostSlots || !host_readable(there, bytes)) return seen;
+    if (count > kMostSlots || !fast(there, bytes, false) || !fast(slots, uint64_t{count} * step, false)) return seen;
     for (uint32_t b = 0; b < bytes; b++) {
         const uint8_t bits = at<uint8_t>(there + b);
         for (uint32_t k = 0; bits && k < 8; k++) {
             const uint32_t n = b * 8 + k;
             if (!(bits >> k & 1) || n >= count) continue;
             // A slot can be half streamed in: check every hop before reading it.
-            const uint64_t place = slots + uint64_t{n} * step;
-            const uint64_t row = host_readable(place, 8) ? at<uint64_t>(place) : 0, map = pointer(row) && host_readable(row, 8) ? at<uint64_t>(row) : 0;
-            if (!pointer(map) || !host_readable(map, 16)) continue;
+            const uint64_t row = at<uint64_t>(slots + uint64_t{n} * step), map = pointer(row) && fast(row, 8, false) ? at<uint64_t>(row) : 0;
+            if (!pointer(map) || !fast(map, 16, false)) continue;
             const uint32_t groups = at<uint32_t>(map);
             const uint64_t first = at<uint64_t>(map + 8);
             if (!groups || !pointer(first)) continue;
             seen.count++, seen.print += (map ^ first << 7 ^ groups) * 0x9E3779B97F4A7C15ull;
-            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false});
+            each(Map{map, reinterpret_cast<Group*>(first), groups, false, false, 0, false});
         }
     }
     return seen;
 }
 
 bool good(const Map& m) {
-    if (m.count > kMostGroups || (m.count & (m.count - 1)) || !host_readable(reinterpret_cast<uint64_t>(m.groups), uint64_t{m.count} * sizeof(Group))) return false;
+    if (m.count > kMostGroups || (m.count & (m.count - 1)) || !fast(reinterpret_cast<uint64_t>(m.groups), uint64_t{m.count} * sizeof(Group), false)) return false;
     bool open = false;
     int used = 0;
     for (uint32_t g = 0; g < m.count && (!open || !used); g++)
@@ -167,11 +191,21 @@ bool look() {
     if (now.odd) return refuse("textos del juego: no son como se espera, se quedan los suyos"), false;
     if (now.print == g_print && mask == g_mask) return false;
     g_changed = true, g_generation++;
+    static uint32_t before;
+    before = g_map_count;
+    memcpy(g_before, g_maps, sizeof(Map) * before);
     g_map_count = 0;
     walk([](Map m) {
         for (uint32_t i = 0; i < g_map_count; i++)
             if (g_maps[i].at == m.at) return;
-        if (g_map_count < kMaps) m.good = good(m), g_maps[g_map_count++] = m;
+        if (g_map_count >= kMaps) return;
+        // A table already translated keeps its progress; only new ones are swept again.
+        for (uint32_t i = 0; i < before; i++)
+            if (g_before[i].at == m.at && g_before[i].groups == m.groups && g_before[i].count == m.count) {
+                m.good = g_before[i].good, m.swept = g_before[i].swept, m.done = g_before[i].done;
+                return void(g_maps[g_map_count++] = m);
+            }
+        m.good = good(m), g_maps[g_map_count++] = m;
     });
     uint32_t left = 0;
     for (uint32_t i = 0; i < g_change_count; i++)
@@ -245,7 +279,7 @@ void texts_install(const TextStore& store, void (*log)(const char*)) {
     g_store = store, g_log = log;
     g_map_count = g_mask = g_change_count = g_next_look = 0, g_print = 0;
     g_refused = g_told = g_changed = false;
-    g_said = 0;
+    g_said = 0, g_known_count = g_known_next = 0;
 }
 
 Texts texts_state() {
@@ -313,7 +347,7 @@ bool texts_sweep(uint32_t* cursor, uint32_t groups, uint64_t (*pick)(uint32_t ha
         if (!m.good) continue;
         if (*cursor >= from + m.count) { from += m.count; continue; }
         const uint32_t first = static_cast<uint32_t>(*cursor - from), n = m.count - first < groups ? m.count - first : groups;
-        if (host_writable(reinterpret_cast<uint64_t>(m.groups + first), uint64_t{n} * sizeof(Group)))
+        if (fast(reinterpret_cast<uint64_t>(m.groups + first), uint64_t{n} * sizeof(Group), true))
             for (uint32_t g = first; g < first + n; g++)
                 for (uint32_t s = 0; s < kSeats; s++) {
                     if (m.groups[g].mark[s] >= kFree) continue;
@@ -326,6 +360,31 @@ bool texts_sweep(uint32_t* cursor, uint32_t groups, uint64_t (*pick)(uint32_t ha
     if (*cursor < total) return false;
     *cursor = 0;
     return true;
+}
+
+bool texts_sweep_new(uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t now)) {
+    if (texts_state() != Texts::There) return false;
+    const Hold hold;
+    look();
+    bool left = false;
+    for (uint32_t i = 0; i < g_map_count; i++) {
+        Map& m = g_maps[i];
+        if (!m.good || m.done) continue;
+        if (!groups) { left = true; continue; }
+        const uint32_t n = m.count - m.swept < groups ? m.count - m.swept : groups;
+        if (!fast(reinterpret_cast<uint64_t>(m.groups + m.swept), uint64_t{n} * sizeof(Group), true)) { m.done = true; continue; }
+        for (uint32_t g = m.swept; g < m.swept + n; g++)
+            for (uint32_t s = 0; s < kSeats; s++) {
+                if (m.groups[g].mark[s] >= kFree) continue;
+                uint64_t* const place = &m.groups[g].seat[s].entry;
+                const uint64_t now = __atomic_load_n(place, __ATOMIC_RELAXED), want = pick(m.groups[g].seat[s].hash, now);
+                if (want && want != now) __atomic_store_n(place, want, __ATOMIC_RELEASE);
+            }
+        m.swept += n, groups -= n;
+        if (m.swept >= m.count) m.done = true;
+        else left = true;
+    }
+    return !left;
 }
 
 uint32_t texts_generation() { return g_generation; }

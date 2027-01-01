@@ -15,7 +15,7 @@ namespace {
 constexpr int kMethods = 16, kGet = 2;
 constexpr int kFiles = 4, kAsking = 2;
 constexpr uint32_t kCheckedEachFrame = 1u << 16;
-constexpr uint32_t kFastGroups = 128, kSlowGroups = 8;
+constexpr uint32_t kNewGroups = 1024, kSlowGroups = 8;
 constexpr int kPatience = 600;
 
 uint64_t g_methods[kMethods];
@@ -175,14 +175,15 @@ void wait_for_game() {
 
 void keep_on() {
     if (g_by_hook) return;
-    const uint32_t generation = texts_generation();
-    if (generation != g_generation) g_generation = generation, g_whole = false, g_cursor = 0;
-    if (texts_sweep(&g_cursor, g_whole ? kSlowGroups : kFastGroups, &pick) && !g_whole) {
+    // Dialogue tables stream in all the time: translate each new one whole first, then keep a slow pass over all.
+    if (!texts_sweep_new(kNewGroups, &pick)) return;
+    if (!g_whole) {
         g_whole = true;
         char line[96];
         snprintf(line, sizeof line, "idioma: puesto en los textos cargados (%u cambiados)", g_swapped);
         say(line);
     }
+    texts_sweep(&g_cursor, kSlowGroups, &pick);
 }
 
 }

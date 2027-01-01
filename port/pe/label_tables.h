@@ -13,6 +13,8 @@ bool text_put(uint32_t hash, const void* entry);
 bool text_drop(uint32_t hash);
 bool texts_changed();
 bool texts_sweep(uint32_t* cursor, uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t now));
+// Sweeps only tables not yet swept (new since the last call), up to `groups`; true when none is left.
+bool texts_sweep_new(uint32_t groups, uint64_t (*pick)(uint32_t hash, uint64_t now));
 uint32_t texts_generation();
 
 }
