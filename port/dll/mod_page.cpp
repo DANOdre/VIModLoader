@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../pe/labels.h"
+#include "../pe/langpack.h"
 #include "../pe/loader.h"
 #include "../pe/pc_menu.h"
 #include "../pe/vise_menu.h"
@@ -14,6 +15,8 @@
 #include "vfs.h"
 
 extern "C" void showNotification(const char* s);
+// The mods' own frame (vicehook) only runs when a DLL mod is waiting; a folder with only a .vilang has none.
+static void tell_pack(const char* line) { showNotification(line); }
 
 namespace vp {
 namespace {
@@ -350,6 +353,7 @@ void mod_page() {
     for (int turn = 0;; turn++) {
         pe::pc_menu_frame();
         if (turn % kLabelEach == 0) pe::labels_frame();
+        pe::langpack_frame(&host_log, &tell_pack);
         if (!named) named = pe::label_set(row_hash(kRow.label), "VIModLoader");
         if (__atomic_exchange_n(&g_asked, false, __ATOMIC_ACQ_REL)) {
             run_page();
