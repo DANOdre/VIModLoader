@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
     assert(langpack_head_good(h, 16 + 16 + 10) && !langpack_head_good(h, 16 + 16 + 9));
     h.version = 2;
     assert(!langpack_head_good(h, 16 + 16 + 10));
+    const PackHead huge{kPackMagic, kPackVersion, 1, 0xFFFFFFFFu}, empty{kPackMagic, kPackVersion, 1, 0};
+    assert(!langpack_head_good(huge, 16 + 8 + 0xFFFFFFFFull) && !langpack_head_good(empty, 16 + 8));
 
     assert(!langpack_on() && !langpack_entry(0x1F786862));
     assert(!langpack_install(nullptr));  // no file yet: not given up, tried again later

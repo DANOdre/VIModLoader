@@ -7,7 +7,7 @@ namespace pe {
 // Language pack: a *.vilang file in the mods folder that translates the game's text by label hash.
 // File: "VILP", version 1, count N, text bytes T (all u32, little endian), then N sorted label hashes,
 // N offsets into the texts, then the texts (UTF-8, each ending in 0).
-constexpr uint32_t kPackMagic = 0x504C4956u, kPackVersion = 1, kPackMost = 4u << 20;
+constexpr uint32_t kPackMagic = 0x504C4956u, kPackVersion = 1, kPackMost = 4u << 20, kPackTextMost = 256u << 20;
 
 // Returns false when there is no pack (yet). Entries it hands out are what the game's text maps hold: slot 2 of
 // their methods gives the text, like the entries in labels.cpp.

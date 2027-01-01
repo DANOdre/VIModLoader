@@ -13,7 +13,7 @@ namespace vp {
 namespace pe {
 
 bool langpack_head_good(const PackHead& h, uint64_t file_size) {
-    if (h.magic != kPackMagic || h.version != kPackVersion || !h.count || h.count > kPackMost) return false;
+    if (h.magic != kPackMagic || h.version != kPackVersion || !h.count || h.count > kPackMost || !h.text_size || h.text_size > kPackTextMost) return false;
     return file_size == sizeof(PackHead) + uint64_t{h.count} * 8 + h.text_size;
 }
 
@@ -101,7 +101,7 @@ const char* text_of(uint32_t index) {
     if (const char* done = __atomic_load_n(&g_read[index], __ATOMIC_ACQUIRE)) return done;
     const uint32_t to = index + 1 < g_pack.count ? g_pack.offsets[index + 1] : g_pack.text_size;
     if (from >= to || to > g_pack.text_size) return nullptr;
-    char* const text = static_cast<char*>(malloc(to - from + 1));
+    char* const text = static_cast<char*>(malloc(size_t{to - from} + 1));
     if (!text || !read(g_pack.texts_at + from, text, to - from)) return free(text), nullptr;
     text[to - from] = 0;
     const char* none = nullptr;
@@ -145,8 +145,9 @@ bool langpack_install(void (*log)(const char*)) {
         char* const blob = nullptr;  // the test of reading each text when asked
         if (false) {}
 #else
-        char* const blob = g_pack.memory ? nullptr : static_cast<char*>(malloc(h.text_size + 1));
-        if (g_pack.memory) g_blob = g_pack.memory + g_pack.texts_at;
+        char* const blob = g_pack.memory ? nullptr : static_cast<char*>(malloc(size_t{h.text_size} + 1));
+        // In memory the texts are used where they are, so the last one must end in 0 like the file promises.
+        if (g_pack.memory) g_blob = g_pack.memory[g_pack.texts_at + h.text_size - 1] ? nullptr : g_pack.memory + g_pack.texts_at, good = g_blob;
 #endif
         else if (blob && read(g_pack.texts_at, blob, h.text_size)) blob[h.text_size] = 0, g_blob = blob;
         else free(blob), g_read = static_cast<const char**>(calloc(h.count, sizeof *g_read)), good = g_read;
