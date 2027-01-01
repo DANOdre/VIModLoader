@@ -55,7 +55,8 @@ int64_t index_of(uint32_t hash) {
         if (g_hashes[mid] < hash) low = mid + 1;
         else high = mid;
     }
-    return low < g_count && g_hashes[low] == hash ? low : -1;
+    // int64_t on both sides: with `low` (uint32_t) the -1 became 4294967295 and a missing label got an entry far past the end
+    return low < g_count && g_hashes[low] == hash ? int64_t{low} : int64_t{-1};
 }
 uint64_t pick(uint32_t hash, uint64_t now) {
     if (label_entry(now)) return 0;
